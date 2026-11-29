@@ -225,7 +225,7 @@ Serie_1 <- leer_serie("../datos/ST4HTU-serie-1.csv", "Red de Salud de Valdeflore
 
 ```{r}
 
-ficha_st1 <- crear_ficha(Serie_1, "Pacientes promedio", " # de pacientes")
+ficha_st1 <- crear_ficha(Serie_1, "Serie 1: pacientes en unidad E.C.", " # de pacientes activos mensuales")
 
 tabla_ficha1 <- kable(ficha_st1, booktabs = TRUE, align = c("l", "l"),
       caption = "Ficha técnica - Serie 1") |>
@@ -237,6 +237,10 @@ tabla_ficha1
 
 ## 2 contexto b
 
+La serie mide el nivel de pacientes activos en el pabellon de enfermedades cronicas, este nivel determina cuántas enfermeras gestoras se necesitan (1 enfermera / 500 pacientes). El rasgo que pesa en la decisión es el nivel y su crecimiento por mes, porque la contratación de una nueva enfermera gestora tarda tres meses y la pregunta se responde con el nivel a un horizonte de seis meses.
+
+
+¿cuántospacientes activos habrá al cierre de cada uno de los próximos seis meses, y cuántas enfermeras gestoras hay que contratar?
 
 
 ## 3 Escala y estabilizacion
@@ -250,7 +254,8 @@ graficar_serie(Serie_1, "Pacientes en programa de ENF. cronicas", mostrar_puntos
 ```
 
 ```{r}
-correlograma(Serie_1)
+cor_st1 <- correlograma(Serie_1)
+cor_st1$panel
 ```
 
 ```{r}
@@ -274,6 +279,10 @@ ggplot(disp_st1$tabla, aes(x = nivel, y = desv_dif)) +
 
 ```
 
+la serie tiene un nivel cambiante y tendencia clara mostrada por su grafico y confirmada por su ACF. Se utiliza su desviación porque crece con el tiempo por la no estacionariedad, no por la transformación. La diferencia elimina el nivel con tendencia y mide la variabilidad de los choques
+ 
+Se nececita una transformacion
+
 ### b perfil log
 
 ```{r}
@@ -283,21 +292,23 @@ cat("λ̂ =", res_lambda$lambda_optimo,
     "  IC 95 % = [", round(res_lambda$ic_95[1], 2), ",",
     round(res_lambda$ic_95[2], 2), "]\n")
 
-# Valores "simples" dentro del IC
+# Valores simples dentro del IC
 candidatos_lambda <- c(-1, -0.5, 0, 0.5, 1)
 candidatos_lambda[candidatos_lambda >= res_lambda$ic_95[1] &
                   candidatos_lambda <= res_lambda$ic_95[2]]
 
-# Valores no positivos: la familia Box-Cox exige Z > 0
+# Comprobacion de valores negativos
 any(Serie_1$y <= 0)
 
 
 
 ```
 ```{r}
-lambda_st1 <- 0.75           # sección 3(b): valor redondeado dentro del IC del 95 %
+lambda_st1 <- 0.75           # valor redondeado dentro del IC del 95 %
 ```
 
+
+$−(n/2) \ \log{(RSS/n)} + (\lambda −1) \ \sum{\log{Z_t}}$ donde los residuos vienen de regresar Z^λ sobre t. El término (λ−1) Σ log Z_t es el jacobiano. Se usa la recta en el tiempo porque la media de la serie cambia con el tiempo y la varianza residual debe medir la dispersión y no la tendencia. Es un modelo auxiliar; la verificación con ARIMA está en el anexo
 
 ### c Transformada y diferenciada
 
@@ -308,6 +319,7 @@ gZ_st1 <- boxcox_tr(Serie_1$y, lambda_st1)
 
 Serie_1_g <- boxcox_tr(Serie_1, lambda_st1)
 attr(Serie_1_g, "unidad") <- paste0("g(Z) con λ = ", lambda_st1)
+
 graficar_serie(Serie_1_g, "Serie transformada g(Z_t)", mostrar_puntos = FALSE)
 
 # Crecimiento porcentual aproximado: 100 ∇ ln Z_t frente al cambio porcentual exacto
@@ -318,6 +330,8 @@ cmp_crec <- data.frame(
 summary(cmp_crec)
 
 ```
+
+si $λ = 0 \ ; \ g(Z_t) \ = \ ln Z_t$ y $100 ∇ ln Z_t$ aproxima el crecimiento porcentual mensual de pacientes activos. Si $λ ≠ 0 \ ; \ ∇g(Z_t)$ aproxima $λ Z^{(λ−1)}  \ ∇Z_t$, que es un cambio en la escala transformada y no un cambio directo en pacientes.
 
 ## 4 orden de integracion
 
@@ -348,35 +362,69 @@ par(op)
 
 ```
 
+Apreciando los resultados se evidencia que la varianza disminuye con las diferencia y en la segunda disminuye mas con respecto a la primera indicanco que es la opcion optima, ademas el $r_1$ de la segunda diferencia es la unica que no esta cerca de 1. 
+
+Las ACF Tambien favorecen a hacer 2 diferencias debido a que con la transformacion ($gZ_t$) y $\nabla \ (gZ_t)$ presentas patrones de tendencia una con decrecimiento lento y la otra rapido respectivamente, mientas que $\nabla^2 \ (gZ_t)$ pierde totalmente este patron. El numero de diferencias necesario para llegar a un proceso estacionario es $d=2$
+
+
+<!-- la regla de varianza mínima indica el d donde la varianza deja de caer. Un r₁ cercano a −0.5 en ∇²g indica sobrediferenciación. Un r₁ de ∇g cercano a 1 y una ACF que decae lentamente indican que la diferencia es necesaria -->
+
 ### b dickye fuller aumentada
 
 ```{r}
 
-# Paso 0: especificación determinista según el gráfico y la regresión sobre el tiempo
+d_st1      <- 2           # número de diferencias
+espec_st1  <- "drift"     # "none"(ic 1%), "drift" (ic 5%) o "trend"(ic 10%)
+
+
+
+#  especificación determinista según el gráfico y la regresión sobre el tiempo
 t_st1 <- seq_along(gZ_st1)
 summary(lm(gZ_st1 ~ t_st1))$coefficients
 
-# Número máximo de rezagos: regla de Schwert (1989)
+# Número máximo de rezagos
 pmax_st1 <- floor(12 * (length(gZ_st1) / 100)^(1 / 4))
 
-# Paso 1: g(Z_t)
+#  g(Z_t)
 df_nivel <- tabla_df_secuencial(gZ_st1, pmax = pmax_st1, criterio = "AIC")
 df_nivel
 
-# Paso 2: primera diferencia
+#  primera diferencia
 df_dif1 <- tabla_df_secuencial(diferenciar(gZ_st1, 1), pmax = pmax_st1, criterio = "AIC")
 df_dif1
 
-# Paso 3: segunda diferencia, solo si la primera no es estacionaria
+# segunda diferencia, solo si la primera no es estacionaria
 df_dif2 <- tabla_df_secuencial(diferenciar(gZ_st1, 2), pmax = pmax_st1, criterio = "AIC")
 df_dif2
 
 
-d_st1      <- 2           # sección 4(b): número de diferencias
-espec_st1  <- "trend"     # sección 4(b): "none", "drift" o "trend"
-
 
 ```
+
+La prueba de Dickey-Fuller
+
+$$
+H_0: Y=0 \ ; \ H_1: Y < 0
+$$
+Bajo $H_0$ existe raiz unitaria y el estadistico es $T= \hat{Y} /  \ ee(\hat{Y})$ 
+
+Rechaza solo en la segunda diferencia
+
+
+<!-- H0: γ = 0 (raíz unitaria) frente a H1: γ < 0. -->
+
+<!-- Estadístico τ = γ̂ / ee(γ̂). Su distribución bajo H0 no es normal; se usa la tabla de -->
+<!-- Dickey-Fuller de la especificación. -->
+
+<!-- Región de rechazo: τ < valor crítico del 5 % (de valores_criticos_df()). -->
+
+<!-- Valor observado de τ, con p y rezagos elegidos por AIC. -->
+
+<!-- Decisión. -->
+
+<!-- Lectura en términos de la serie. -->
+
+<!-- si la tendencia es significativa, la serie es candidata a estacionaria alrededor de una recta. Si no lo es, se usa constante o ninguna. Nota: la prueba conjunta de la tendencia (φ₃) no está implementada, así que la decisión se apoya en τ y en el gráfico -->
 
 
 ### c recta vs diferencia
@@ -402,6 +450,10 @@ diff_alt_st1 <- diferenciar(gZ_st1, 1)
 c(sd_recta = sd(resid(lm(gZ_st1 ~ t_st1))), sd_dif = sd(diff_alt_st1))
 
 ```
+
+<!-- al quitar la recta, un choque tiene efecto transitorio. Al diferenciar una serie que es estacionaria alrededor de la recta, se introduce una raíz unitaria espuria en el MA y el efecto del choque se vuelve permanente. -->
+
+
 ### d constante serie ya diferenciada
 
 ```{r}
@@ -420,6 +472,13 @@ c(media = mu_hat, EE_NW = se_nw, L = L_nw, t = t_mu, p_valor = p_mu)
 100 * mu_hat
 
 ```
+No rechada, La deriva no entra en el modelo
+
+
+
+<!-- H0: μ = 0 frente a H1: μ ≠ 0, con el error estándar de Newey-West. Recordar que θ₀ = μ φ(1), no μ. Con AR(0), θ₀ = μ. Si la prueba no rechaza, el modelo va sin deriva. -->
+
+
 ## 5 idetificacion
 
 ### a acf, pacf y EACF
@@ -437,15 +496,21 @@ TSA::eacf(W_st1, ar.max = 5, ma.max = 5)
 
 ```
 
+
+
+<!-- La ACF se mide con bandas de Bartlett: si corta después de q, sugiere MA(q). -->
+<!-- La PACF se mide con bandas de ruido blanco ±1.96/√N: si corta después de p, sugiere AR(p). -->
+<!-- La EACF sugiere ARMA(p, q) en la esquina del triángulo de ceros (la "o"). Leer la fila y la columna del vértice. -->
+
 ### b candidatos
 
 ```{r}
 
 # Candidatos según la lectura de la sección 5(a): AJUSTAR A LA LECTURA REAL
 candidatos_st1 <- list(
-  c(1, d_st1, 0),
-  c(0, d_st1, 1),
-  c(1, d_st1, 1)
+  c(2, d_st1, 2),
+  c(2, d_st1, 0),
+  c(0, d_st1, 2)
 )
 
 ajustar_candidato <- function(z, orden, lambda, espec) {
@@ -463,6 +528,8 @@ ajustes_st1 <- lapply(candidatos_st1, ajustar_candidato,
 ```
 
 
+<!-- para cada candidato, la forma teórica que lo sostiene (ACF, PACF o EACF) y el orden que se descarta y por qué (por ejemplo, un MA(3) cuando la ACF es significativa solo en el rezago 1). -->
+
 ##  6 Estimacion t seleccion
 
 ### a ML de cada candidato
@@ -470,7 +537,7 @@ ajustes_st1 <- lapply(candidatos_st1, ajustar_candidato,
 ```{r}
 
 # Índice del candidato elegido: AJUSTAR A LA EVIDENCIA
-elegido_st1 <- 3
+elegido_st1 <- 2
 orden_elegido <- candidatos_st1[[elegido_st1]]
 args_elegido  <- espec_args(espec_st1, d_st1)
 modelo_st1    <- ajustes_st1[[elegido_st1]]
@@ -493,6 +560,9 @@ list(phi = phi_st1, theta = theta_st1, theta0 = theta0_st1)
 ```
 
 
+ <!-- el modelo en la forma φ(B)(1−B)^d g(Z_t) = θ₀ + θ(B) a_t. Recordar que R usa 1 + ma·B y el curso usa 1 − θ·B, así que θ = −ma. -->
+
+
 ### b Estimacion condicional
 
 ```{r}
@@ -510,6 +580,8 @@ comparacion_st1$diferencia <- comparacion_st1$ML - comparacion_st1$CSS
 comparacion_st1
 
 ```
+
+<!-- la diferencia entre CSS y ML se reduce con el tamaño de la serie y se amplifica cuando las raíces están cerca del círculo unitario (lo muestra la sección 7(a)). -->
 
 ### c comparacion por AIC,BIC
 
@@ -531,6 +603,8 @@ tabla_crit_st1
 ```
 
 
+ <!-- AIC y SBC pueden coincidir o no. Si no coinciden, se justifica la elección (por ejemplo, con parsimonia del SBC y validación del modelo). Declarar en el informe que se usa AIC() y BIC() de R con ML exacta. -->
+
 ### d contraste
 
 ```{r}
@@ -547,6 +621,10 @@ forecast::arimaorder(auto_st1)
 
 
 ```
+Es el mismo modelo
+
+<!-- si el orden de auto.arima() difiere del elegido, explicar la diferencia a partir de la prueba KPSS (que decide d) y del criterio BIC (que decide p y q). -->
+
 
 ## 7 Seleccion del modelo
 
@@ -564,6 +642,8 @@ if (length(raices_st1$raices_ar) > 0 && length(raices_st1$raices_ma) > 0) {
 
 ```
 
+<!-- estacionariedad (módulos AR > 1) e invertibilidad (módulos MA > 1). Un módulo de θ̂(B) cercano a 1 sugiere una diferencia de más. Un módulo de φ̂(B) cercano a 1 sugiere una diferencia de menos. Una distancia pequeña entre una raíz AR y una MA sugiere un factor común. -->
+
 ### b prueba t
 
 ```{r}
@@ -577,6 +657,10 @@ tabla_t_st1
 round(cov2cor(modelo_st1$matriz_covarianzas), 3)
 
 ```
+
+
+<!-- para el último AR y el último MA, los seis elementos (H0: coeficiente = 0 frente a H1 ≠ 0, estadístico t con distribución normal aproximada, región |t| > 1.96, valor observado y p, decisión y lectura). La correlación alta entre un AR y un MA (|ρ| > 0.9) indica redundancia -->
+
 
 ### c Residuos ACF,PACF y ljun-box
 
@@ -595,6 +679,10 @@ ljung_st1
 
 ```
 
+
+<!-- H0: los residuos son ruido blanco. Estadístico Q = n(n+2) Σ r_k²/(n−k) ~ χ²(m − p − q) bajo H0. Región de rechazo: Q > valor crítico al 5 %. Los grados de libertad son m − p − q. Si se rechaza, el modelo no pasa la validación y se cambia (sección 7(f)). -->
+
+
 ### d normalidad de residuous
 
 ```{r}
@@ -611,6 +699,9 @@ tseries::jarque.bera.test(res_st1)
 ```
 
 
+<!-- los seis elementos de Jarque-Bera (H0: normalidad, JB ~ χ²(2) bajo H0). La no normalidad afecta la validez de los intervalos y las pruebas en muestras pequeñas, pero no el sesgo ni la consistencia de los estimadores ML. -->
+
+
 ### e sobreajuste
 
 ```{r}
@@ -624,6 +715,9 @@ sobre_st1$criterios
 ```
 
 
+<!-- para el coeficiente nuevo (AR o MA), la prueba t de los seis elementos y lo que dice sobre el modelo elegido. Si el coeficiente no es significativo, el modelo elegido no está sobreajustado. -->
+
+
 ### f ciclo
 
 ```{r}
@@ -634,24 +728,536 @@ lapply(ajustes_st1, ljung_box, rezagos = c(6, 12, 18, 24))
 ```
 
 
+<!-- el recorrido de identificación → estimación → validación con cada candidato. Si un candidato falla un chequeo (Ljung-Box, raíces, t de los coeficientes, normalidad), decir qué se cambió y por qué. -->
+
+
+
+
+
 # Serie 2
 
 ```{r}
 # Dias de espera promedio para cita
 
-Serie_2 <- leer_serie("../datos/ST4HTU-serie-2.csv", "Red de Salud de Valdeflores", "Dias de espera promedio")
+Serie_2 <- leer_serie("../datos/ST4HTU-serie-2.csv", "Red de Salud de Valdeflores", "# Dias promedio de espera para M.I")
+
+```
+
+
+## 1 ficha tecnica a
+
+
+```{r}
+
+ficha_st2 <- crear_ficha(Serie_2, "Serie 2: espera de citas M.I")
+
+tabla_ficha2 <- kable(ficha_st2, booktabs = TRUE, align = c("l", "l"),
+      caption = "Ficha técnica - Serie 2") |>
+  kable_styling(latex_options = c("hold_position"),
+                full_width = FALSE)
+tabla_ficha2
+
+```
+
+## 2 contexto b
+
+
+Esta serie mide el tiempo de espera promedio en dias para que un paciente tenga una cita con medicina interna, este promedio se mide semanalmente. El rasgo que pesa es el nivel de la serie y el crecimiento de este semanalmente el dependiendo si supera o no la meta de un maximo de 18 dias de espera. De esto dependera si se necesita un nuevo medico internista para las proximas 8 semanas
+
+
+
+¿cuántos días de espera habrá en cada una de las próximas ocho semanas, y hace falta un especialista adicional para no pasar de la meta?
+
+
+
+## 3 Escala y estabilizacion
+
+### a
+
+```{r}
+
+graficar_serie(Serie_2, "Dias de espera promedio para M.I", mostrar_puntos = FALSE)
 
 ```
 
 ```{r}
-
-graficar_serie(Serie_2, "Dias de espera promedio", mostrar_puntos = FALSE)
-
+cor_st2 <- correlograma(Serie_2)
+cor_st2$panel
 ```
 
 ```{r}
-correlograma(Serie_2)
+
+disp_st2 <- pendiente_dispersion(Serie_2, k = 5)   # 5 bloques de 32 obs. (160 = 5 × 32)
+
+cat("Pendiente =", round(disp_st2$pendiente, 3),
+    "  λ = 1 − pendiente =", round(disp_st2$lambda, 3))
+
+ggplot(disp_st2$tabla, aes(x = nivel, y = desv_dif)) +
+  geom_point(size = 3, color = "#7AC5CD") +
+  geom_smooth(method = "lm", se = FALSE, color = "firebrick", linetype = "dashed") +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(title = "Dispersión de la primera diferencia contra el nivel (Serie 2)",
+       x = "Nivel medio del bloque (escala log)",
+       y = "Desv. estándar de la diferencia (escala log)",
+       caption = paste("Bloques:", nrow(disp_st2$tabla), "| Observaciones:",
+                       nrow(Serie_2))) +
+  theme_minimal()
+
 ```
+
+La serie cambia de nivel, comenzando en un nivel bajo alrededor de 16 dias y sube rapidamente al estar alrededor de 18 y 17 dias, la ACF muestra un patron de decrecimiento lento y la PACF se corta en el rezago 2, la varianza es amplia. Por lo anterior la serie no es estacionaria
+ 
+Se nececita una transformacion
+
+### b perfil log
+
+```{r}
+
+res_lambda_2 <- perfil_lambda(Serie_2)     # gráfico del perfil con jacobiano
+cat("λ̂ =", res_lambda_2$lambda_optimo,
+    "  IC 95 % = [", round(res_lambda_2$ic_95[1], 2), ",",
+    round(res_lambda_2$ic_95[2], 2), "]\n")
+
+# Valores simples dentro del IC
+candidatos_lambda <- c(-1, -0.5, 0, 0.5, 1)
+candidatos_lambda[candidatos_lambda >= res_lambda_2$ic_95[1] &
+                  candidatos_lambda <= res_lambda_2$ic_95[2]]
+
+# Comprobacion de valores negativos
+any(Serie_2$y <= 0)
+
+
+
+```
+
+
+
+```{r}
+lambda_st2 <- -0.4          # valor redondeado dentro del IC del 95 %
+```
+
+
+$−(n/2) \ \log{(RSS/n)} + (\lambda −1) \ \sum{\log{Z_t}}$ donde los residuos vienen de regresar Z^λ sobre t. El término (λ−1) Σ log Z_t es el jacobiano. Se usa la recta en el tiempo porque la media de la serie cambia con el tiempo y la varianza residual debe medir la dispersión y no la tendencia. Es un modelo auxiliar; la verificación con ARIMA está en el anexo
+
+### c Transformada y diferenciada
+
+
+```{r}
+
+gZ_st2 <- boxcox_tr(Serie_2$y, lambda_st2)
+
+Serie_2_g <- boxcox_tr(Serie_2, lambda_st2)
+attr(Serie_2_g, "unidad") <- paste0("g(Z) con λ = ", lambda_st2)
+
+graficar_serie(Serie_2_g, "Serie transformada g(Z_t)", mostrar_puntos = FALSE)
+
+# Crecimiento porcentual aproximado: 100 ∇ ln Z_t frente al cambio porcentual exacto
+cmp_crec <- data.frame(
+  aprox_log  = 100 * diff(log(Serie_2$y)),
+  exacto_pct = 100 * diff(Serie_2$y) / head(Serie_2$y, -1)
+)
+summary(cmp_crec)
+
+```
+
+si $λ = 0 \ ; \ g(Z_t) \ = \ ln Z_t$ y $100 ∇ ln Z_t$ aproxima el crecimiento porcentual semanal del promedio de dias de espera. Si $λ ≠ 0 \ ; \ ∇g(Z_t)$ aproxima $λ Z^{(λ−1)}  \ ∇Z_t$, que es un cambio en la escala transformada y no un cambio directo en el promedio de dias.
+
+## 4 orden de integracion
+
+### a
+
+```{r}
+
+niveles_st2 <- list(
+  "g(Z_t)"    = gZ_st2,
+  "∇ g(Z_t)"  = diferenciar(gZ_st2, 1),
+  "∇² g(Z_t)" = diferenciar(gZ_st2, 2)
+)
+
+tabla_var_st2 <- data.frame(
+  serie    = names(niveles_st2),
+  n        = unname(sapply(niveles_st2, length)),
+  varianza = unname(sapply(niveles_st2, var)),
+  r1       = unname(sapply(niveles_st2, function(v)
+               stats::acf(v, lag.max = 1, plot = FALSE)$acf[2]))
+)
+kable(tabla_var_st2, digits = 4, booktabs = TRUE,
+      caption = "Varianza y r₁ de g(Z_t) y sus diferencias") |>
+  kable_styling(latex_options = "hold_position")
+
+op <- par(mfrow = c(1, 3))
+for (nm in names(niveles_st2)) stats::acf(niveles_st2[[nm]], lag.max = 24, main = nm)
+par(op)
+
+```
+
+una diferencia basta
+
+
+<!-- la regla de varianza mínima indica el d donde la varianza deja de caer. Un r₁ cercano a −0.5 en ∇²g indica sobrediferenciación. Un r₁ de ∇g cercano a 1 y una ACF que decae lentamente indican que la diferencia es necesaria -->
+
+### b dickye fuller aumentada
+
+```{r}
+
+d_st2      <- 1           # número de diferencias
+espec_st2  <- "drift"     # "none"(ic 1%), "drift" (ic 5%) o "trend"(ic 10%)
+
+
+
+#  especificación determinista según el gráfico y la regresión sobre el tiempo
+t_st2 <- seq_along(gZ_st2)
+summary(lm(gZ_st2 ~ t_st2))$coefficients
+
+# Número máximo de rezagos
+pmax_st2 <- floor(12 * (length(gZ_st2) / 100)^(1 / 4))
+
+#  g(Z_t)
+df_nivel_st2 <- tabla_df_secuencial(gZ_st2, pmax = pmax_st2, criterio = "AIC")
+df_nivel_st2
+
+#  primera diferencia
+df_dif1_st2 <- tabla_df_secuencial(diferenciar(gZ_st2, 1), pmax = pmax_st2, criterio = "AIC")
+df_dif1_st2
+
+# segunda diferencia, solo si la primera no es estacionaria
+df_dif2_st2 <- tabla_df_secuencial(diferenciar(gZ_st2, 2), pmax = pmax_st2, criterio = "AIC")
+df_dif2_st2
+
+
+
+```
+
+La prueba de Dickey-Fuller
+
+$$
+H_0: Y=0 \ ; \ H_1: Y < 0
+$$
+Bajo $H_0$ existe raiz unitaria y el estadistico es $T= \hat{Y} /  \ ee(\hat{Y})$ 
+
+Rechaza desde la primera diferencia
+
+
+<!-- H0: γ = 0 (raíz unitaria) frente a H1: γ < 0. -->
+
+<!-- Estadístico τ = γ̂ / ee(γ̂). Su distribución bajo H0 no es normal; se usa la tabla de -->
+<!-- Dickey-Fuller de la especificación. -->
+
+<!-- Región de rechazo: τ < valor crítico del 5 % (de valores_criticos_df()). -->
+
+<!-- Valor observado de τ, con p y rezagos elegidos por AIC. -->
+
+<!-- Decisión. -->
+
+<!-- Lectura en términos de la serie. -->
+
+<!-- si la tendencia es significativa, la serie es candidata a estacionaria alrededor de una recta. Si no lo es, se usa constante o ninguna. Nota: la prueba conjunta de la tendencia (φ₃) no está implementada, así que la decisión se apoya en τ y en el gráfico -->
+
+
+### c recta vs diferencia
+
+
+```{r}
+
+# Decisión de la prueba con tendencia sobre g(Z)
+if (df_nivel_st2$rechaza_H0[1]) {
+  cat("Rechaza raíz unitaria con tendencia: estacionaria alrededor de una recta\n")
+} else {
+  cat("No rechaza con tendencia: tendencia estocástica, diferenciar\n")
+}
+
+# Si es estacionaria alrededor de la recta: residuo de la regresión sobre t
+if (espec_st2 == "trend") {
+  ajuste_recta_st2 <- lm(gZ_st2 ~ t_st2)
+  W_recta_st2      <- resid(ajuste_recta_st2)
+}
+
+# Alternativa que NO se elige: diferenciar una serie trend-stationary
+diff_alt_st2 <- diferenciar(gZ_st2, 1)
+c(sd_recta = sd(resid(lm(gZ_st2 ~ t_st2))), sd_dif = sd(diff_alt_st2))
+
+```
+
+<!-- al quitar la recta, un choque tiene efecto transitorio. Al diferenciar una serie que es estacionaria alrededor de la recta, se introduce una raíz unitaria espuria en el MA y el efecto del choque se vuelve permanente. -->
+
+
+### d constante serie ya diferenciada
+
+```{r}
+
+W_dif_st2 <- diferenciar(gZ_st2, d_st2)
+mu_hat    <- mean(W_dif_st2)
+N_w       <- length(W_dif_st2)
+L_nw      <- floor(4 * (N_w / 100)^(2 / 9))
+se_nw     <- se_media_nw(W_dif_st2, L_nw)
+t_mu      <- mu_hat / se_nw
+p_mu      <- 2 * pt(-abs(t_mu), df = N_w - 1)
+
+c(media = mu_hat, EE_NW = se_nw, L = L_nw, t = t_mu, p_valor = p_mu)
+
+# Lectura en unidades del problema (si λ = 0): crecimiento mensual medio en %
+100 * mu_hat
+
+```
+No rechaza, La deriva no entra en el modelo
+
+
+
+<!-- H0: μ = 0 frente a H1: μ ≠ 0, con el error estándar de Newey-West. Recordar que θ₀ = μ φ(1), no μ. Con AR(0), θ₀ = μ. Si la prueba no rechaza, el modelo va sin deriva. -->
+
+
+## 5 idetificacion
+
+### a acf, pacf y EACF
+
+```{r}
+
+# W_t: residuo de la recta (si espec = "trend") o diferencia de g(Z_t)
+W_st2 <- if (espec_st2 == "trend") W_recta_st2 else W_dif_st2
+
+m_st2 <- 14                       # 2s con s = 7 (datos semanales)
+id_st2 <- acf_pacf_muestral(W_st2, m = m_st2, titulo = "de W_t")
+
+# EACF con el contraste declarado TSA::eacf()
+TSA::eacf(W_st2, ar.max = 5, ma.max = 5)
+
+```
+
+
+
+<!-- La ACF se mide con bandas de Bartlett: si corta después de q, sugiere MA(q). -->
+<!-- La PACF se mide con bandas de ruido blanco ±1.96/√N: si corta después de p, sugiere AR(p). -->
+<!-- La EACF sugiere ARMA(p, q) en la esquina del triángulo de ceros (la "o"). Leer la fila y la columna del vértice. -->
+
+### b candidatos
+
+```{r}
+
+# Candidatos según la lectura de la sección 5(a): AJUSTAR A LA LECTURA REAL
+candidatos_st2 <- list(
+  c(0, d_st2, 2),
+  c(1, d_st2, 1),
+  c(1, d_st2, 2), 
+  c(1, d_st2, 0)
+)
+
+
+ajustes_st2 <- lapply(candidatos_st2, ajustar_candidato,
+                      z = Serie_2, lambda = lambda_st2, espec = espec_st2)
+
+# ajustes_st2
+
+```
+
+
+<!-- para cada candidato, la forma teórica que lo sostiene (ACF, PACF o EACF) y el orden que se descarta y por qué (por ejemplo, un MA(3) cuando la ACF es significativa solo en el rezago 1). -->
+
+##  6 Estimacion t seleccion
+
+### a ML de cada candidato
+
+```{r}
+
+# Índice del candidato elegido: AJUSTAR A LA EVIDENCIA
+elegido_st2 <- 4
+orden_elegido <- candidatos_st2[[elegido_st2]]
+args_elegido  <- espec_args(espec_st2, d_st2)
+modelo_st2    <- ajustes_st2[[elegido_st2]]
+
+# Coeficientes con IC del 95 % y σ̂² de cada candidato
+lapply(ajustes_st2, function(a) {
+  list(sigma2 = a$sigma2, coeficientes = tabla_coef(a))
+})
+
+
+cf_st2    <- coef(modelo_st2$modelo)
+phi_st2   <- cf_st2[grep("^ar", names(cf_st2))]
+theta_st2 <- -cf_st2[grep("^ma", names(cf_st2))]   # R: 1+ma1 B; curso: 1−θ1 B
+
+mu_st2    <- if (d_st2 == 1) cf_st2["tendencia"] else cf_st2["intercept"]
+theta0_st2 <- if (espec_st2 == "drift") mu_st2 * (1 - sum(phi_st2)) else 0
+
+list(phi = phi_st2, theta = theta_st2, theta0 = theta0_st2)
+
+```
+
+
+ <!-- el modelo en la forma φ(B)(1−B)^d g(Z_t) = θ₀ + θ(B) a_t. Recordar que R usa 1 + ma·B y el curso usa 1 − θ·B, así que θ = −ma. -->
+
+
+### b Estimacion condicional
+
+```{r}
+
+ajuste_css_st2 <- ajustar_modelo(Serie_2, orden = orden_elegido, lambda = lambda_st2,
+                                 constante = args_elegido$constante,
+                                 tendencia = args_elegido$tendencia, metodo = "CSS")
+
+comparacion_st2 <- data.frame(
+  parametro = rownames(modelo_st2$coeficientes),
+  ML  = unname(modelo_st2$coeficientes[, "estimacion"]),
+  CSS = unname(ajuste_css_st2$coeficientes[rownames(modelo_st2$coeficientes), "estimacion"])
+)
+comparacion_st2$diferencia <- comparacion_st2$ML - comparacion_st2$CSS
+comparacion_st2
+
+```
+
+<!-- la diferencia entre CSS y ML se reduce con el tamaño de la serie y se amplifica cuando las raíces están cerca del círculo unitario (lo muestra la sección 7(a)). -->
+
+### c comparacion por AIC,BIC
+
+```{r}
+
+# AIC() y BIC() de R: todos los candidatos con ML exacta, mismo d y misma especificación
+tabla_crit_st2 <- do.call(rbind, lapply(seq_along(ajustes_st2), function(i) {
+  mod <- ajustes_st2[[i]]$modelo
+  data.frame(
+    modelo = paste0("ARIMA(", paste(candidatos_st2[[i]], collapse = ","), ")"),
+    sigma2 = ajustes_st2[[i]]$sigma2,
+    logLik = as.numeric(logLik(mod)),
+    AIC    = AIC(mod),
+    BIC    = BIC(mod)
+  )
+}))
+tabla_crit_st2
+
+```
+
+
+ <!-- AIC y SBC pueden coincidir o no. Si no coinciden, se justifica la elección (por ejemplo, con parsimonia del SBC y validación del modelo). Declarar en el informe que se usa AIC() y BIC() de R con ML exacta. -->
+
+### d contraste
+
+```{r}
+
+# Contraste declarado: se aplica después de la identificación propia
+auto_st2 <- forecast::auto.arima(gZ_st2,
+                                 test = "kpss",          # prueba para decidir d
+                                 ic = "bic",             # mismo criterio que SBC
+                                 seasonal = FALSE,
+                                 stepwise = FALSE,       # búsqueda exhaustiva
+                                 approximation = FALSE)  # ML exacta
+auto_st2
+forecast::arimaorder(auto_st2)
+
+
+```
+Es el mismo modelo
+
+<!-- si el orden de auto.arima() difiere del elegido, explicar la diferencia a partir de la prueba KPSS (que decide d) y del criterio BIC (que decide p y q). -->
+
+
+## 7 Seleccion del modelo
+
+### a raices
+
+```{r}
+
+raices_st2 <- raices_modelo(modelo_st2)     # dibuja las raíces inversas
+raices_st2[c("modulos_ar", "modulos_ma", "estacionario", "invertible")]
+
+# Posibles factores comunes: distancias entre raíces AR y MA
+if (length(raices_st2$raices_ar) > 0 && length(raices_st2$raices_ma) > 0) {
+  round(abs(outer(raices_st2$raices_ar, raices_st2$raices_ma, "-")), 3)
+}
+
+```
+
+<!-- estacionariedad (módulos AR > 1) e invertibilidad (módulos MA > 1). Un módulo de θ̂(B) cercano a 1 sugiere una diferencia de más. Un módulo de φ̂(B) cercano a 1 sugiere una diferencia de menos. Una distancia pequeña entre una raíz AR y una MA sugiere un factor común. -->
+
+### b prueba t
+
+```{r}
+
+tabla_t_st2 <- tabla_coef(modelo_st2)
+tabla_t_st2$t_valor <- tabla_t_st2$estimacion / tabla_t_st2$error_estandar
+tabla_t_st2$p_valor <- 2 * pnorm(-abs(tabla_t_st2$t_valor))
+tabla_t_st2
+
+# Matriz de correlaciones de los estimadores
+round(cov2cor(modelo_st2$matriz_covarianzas), 3)
+
+```
+
+
+<!-- para el último AR y el último MA, los seis elementos (H0: coeficiente = 0 frente a H1 ≠ 0, estadístico t con distribución normal aproximada, región |t| > 1.96, valor observado y p, decisión y lectura). La correlación alta entre un AR y un MA (|ρ| > 0.9) indica redundancia -->
+
+
+### c Residuos ACF,PACF y ljun-box
+
+```{r}
+
+res_st2 <- modelo_st2$residuos
+
+plot(res_st2, type = "l", main = "Residuos del modelo elegido",
+     xlab = "t", ylab = "residuo")
+abline(h = 0, lty = 2)
+
+id_res_st2 <- acf_pacf_muestral(res_st2, m = 24, titulo = "de los residuos")
+
+ljung_st2 <- ljung_box(modelo_st2, rezagos = c(6, 12, 18, 24))
+ljung_st2
+
+```
+
+
+<!-- H0: los residuos son ruido blanco. Estadístico Q = n(n+2) Σ r_k²/(n−k) ~ χ²(m − p − q) bajo H0. Región de rechazo: Q > valor crítico al 5 %. Los grados de libertad son m − p − q. Si se rechaza, el modelo no pasa la validación y se cambia (sección 7(f)). -->
+
+
+### d normalidad de residuous
+
+```{r}
+
+qqnorm(res_st2, main = "Gráfico cuantil-cuantil de los residuos")
+qqline(res_st2, col = "firebrick")
+
+jb_st2 <- jarque_bera(res_st2)
+jb_st2
+
+# Verificación con tseries (opcional)
+tseries::jarque.bera.test(res_st2)
+
+```
+
+
+<!-- los seis elementos de Jarque-Bera (H0: normalidad, JB ~ χ²(2) bajo H0). La no normalidad afecta la validez de los intervalos y las pruebas en muestras pequeñas, pero no el sesgo ni la consistencia de los estimadores ML. -->
+
+
+### e sobreajuste
+
+```{r}
+
+sobre_st2 <- sobreajuste(Serie_2, modelo_st2, lambda = lambda_st2,
+                         constante = args_elegido$constante,
+                         tendencia = args_elegido$tendencia)
+sobre_st2$parametros_extra
+sobre_st2$criterios
+
+```
+
+
+<!-- para el coeficiente nuevo (AR o MA), la prueba t de los seis elementos y lo que dice sobre el modelo elegido. Si el coeficiente no es significativo, el modelo elegido no está sobreajustado. -->
+
+
+### f ciclo
+
+```{r}
+
+# Chequeos de todos los candidatos: Ljung-Box por candidato
+lapply(ajustes_st2, ljung_box, rezagos = c(6, 12, 18, 24))
+
+```
+
+
+<!-- el recorrido de identificación → estimación → validación con cada candidato. Si un candidato falla un chequeo (Ljung-Box, raíces, t de los coeficientes, normalidad), decir qué se cambió y por qué. -->
+
+
+
+
+
+
 
 # Serie 3
 

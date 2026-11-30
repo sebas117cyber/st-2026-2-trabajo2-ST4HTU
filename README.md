@@ -106,7 +106,7 @@ gamma)) <- funciones que requieren utilizar la función optimizar
 | Serie | Lambda | N° de diferencias | Constante |Modelo elegido| sigma^2 |
 |:-----------|:-----------|:-----------|:-----------|:-----------|:-----------|
 | Serie 1 | 0.75 | 2 | 0 | ARIMA(2,2,0) | 7.425 |
-| Serie 2 | 0.4 |1| 0.01062893 | ARIMA(1,1,1)  | 0.0156 |
+| Serie 2 | -0.4 |1| 0.01062893 | ARIMA(1,1,1)  | 0.0156 |
 | Serie 3 | 0.5 | 1 | 0.29772782 | ARIMA(1,1,1)  | 0.319	 |
 
 

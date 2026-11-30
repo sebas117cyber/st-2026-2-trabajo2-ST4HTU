@@ -20,19 +20,6 @@ format:
     embed-resources: true
     theme: flatly
     smooth-scroll: true
-  pdf:
-    fig-width: 6
-    fig-height: 4
-    geometry:
-      - a4paper
-      - margin=1.5cm
-      - landscape
-    include-in-header:
-      text: |
-        \usepackage{tabularx}
-        \usepackage{xcolor}
-        \usepackage{array}
-        \usepackage{graphicx}
 knitr:
   opts_chunk:
     fig.path: "figs/"

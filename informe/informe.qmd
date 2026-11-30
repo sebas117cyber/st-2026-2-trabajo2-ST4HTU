@@ -247,7 +247,12 @@ graficar_serie2 <- function(datos, titulo, color = "#7AC5CD",
       plot.caption = element_text(hjust = 0)
     )
 }
-
+ajustar_candidato <- function(z, orden, lambda, espec) {
+  args <- espec_args(espec, orden[2])
+  ajustar_modelo(z, orden = orden, lambda = lambda,
+                 constante = args$constante, tendencia = args$tendencia,
+                 metodo = "ML")
+}
 
 ```
 

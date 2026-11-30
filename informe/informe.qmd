@@ -1419,12 +1419,486 @@ Serie_3 <- leer_serie("../datos/ST4HTU-serie-3.csv", "Red de Salud de Valdeflore
 
 ```
 
+## Ficha técnica
+
+```{r}
+ficha_st3 <- crear_ficha(Serie_3, "Serie 3: Valor facturado en el mes por servicios de telemedicina")
+
+tabla_ficha3 <- kable(ficha_st3, booktabs = TRUE, align = c("l", "l"),
+      caption = "Ficha técnica - Serie 3") |>
+  kable_styling(latex_options = c("hold_position"),
+                full_width = FALSE)
+tabla_ficha3
+```
+
+## Contexto
+
+La serie mide el valor mensual facturado a las aseguradoras por servicios de telemedicina (consultas, controles y seguimiento) expresado en millones de pesos corrientes. En la decisión semestral de presupuestar horas médicas y capacidad de plataforma pesa principalmente el nivel esperado de la facturación (junto con su crecimiento), ya que el pronóstico puntual de cada uno de los próximos seis meses determina directamente la capacidad operativa contratada para evitar sobrecostos por urgencias o capacidad médica ociosa.
+
+
+## Escala y estabilizacion
+
+### a
+
 ```{r}
 
-graficar_serie(Serie_3, "Valo de las facturas", mostrar_puntos = FALSE)
+graficar_serie(Serie_3, "Valor de las facturas", mostrar_puntos = FALSE)
 
 ```
 
 ```{r}
 correlograma(Serie_3)
 ```
+
+```{r}
+disp_st3 <- pendiente_dispersion(Serie_3, k = 5)   
+
+cat("Pendiente =", round(disp_st3$pendiente, 3),
+    "  λ = 1 − pendiente =", round(disp_st3$lambda, 3))
+
+ggplot(disp_st3$tabla, aes(x = nivel, y = desv_dif)) +
+  geom_point(size = 3, color = "#7AC5CD") +
+  geom_smooth(method = "lm", se = FALSE, color = "firebrick", linetype = "dashed") +
+  scale_x_log10() +
+  scale_y_log10() +
+  labs(title = "Dispersión de la primera diferencia contra el nivel (Serie 3)",
+       x = "Nivel medio del bloque (escala log)",
+       y = "Desv. estándar de la diferencia (escala log)",
+       caption = paste("Bloques:", nrow(disp_st3$tabla), "| Observaciones:",
+                       nrow(Serie_3))) +
+  theme_minimal()
+```
+
+La serie 3 según el primer grafico, presenta tendencia, esto se puede observar ya que en la ACF cuenta con decaimiento lento, no cuenta con varianza constante. El gráfico de dispersión muestra una pendiente positiva. Se usa la desviación de la primera diferencia y no la de la serie porque esta tiene tendencia; diferenciar elimina el nivel cambiante y mide únicamente la variabilidad de los choques. 
+
+### b
+
+```{r}
+# Perfil de log-verosimilitud con jacobiano
+res_lambda3 <- perfil_lambda(Serie_3)
+
+cat("λ^ =", round(res_lambda3$lambda_optimo, 3),
+    "  IC 95 % = [", round(res_lambda3$ic_95[1], 2), ",",
+    round(res_lambda3$ic_95[2], 2), "]\n")
+
+# Valores simples dentro del IC
+candidatos_lambda <- c(-1, -0.5, 0, 0.5, 1)
+candidatos_lambda[candidatos_lambda >= res_lambda3$ic_95[1] &
+                  candidatos_lambda <= res_lambda3$ic_95[2]]
+```
+
+```{r}
+lambda_st3 <- 0.5
+```
+
+La serie presenta únicamente valores positivos, lo que permite aplicar la familia de Box-Cox directamente. El perfil de log-verosimilitud con jacobiano arroja un óptimo de $\hat{\lambda} = 0.5$ con un intervalo de confianza del 95 % de $[0.4,\; 0.55]$. Se selecciona $\lambda = 0.5$ (transformación raíz cuadrada, $\sqrt{Z_t}$) porque está dentro del intervalo, coincide con el máximo de verosimilitud, estabiliza la varianza creciente observada previamente y conserva una interpretación directa. 
+
+
+### c
+
+```{r}
+gZ_st3 <- boxcox_tr(Serie_3$y, lambda_st3)
+
+Serie_3_g <- boxcox_tr(Serie_3, lambda_st3)
+attr(Serie_3_g, "unidad") <- paste0("g(Z) = 2(√Z - 1) [√Millones de pesos]")
+
+graficar_serie(Serie_3_g, "Serie 3 transformada g(Z_t) con λ = 0.5", mostrar_puntos = FALSE)
+
+# Verificación numérica de lo que representa la primera diferencia ∇g(Z_t) para λ = 0.5:
+# Dado que g(Z_t) = 2*(sqrt(Z_t) - 1), su diferencia exacta ∇g(Z_t) aproxima a ∇Z_t / sqrt(Z_{t-1})
+cmp_dif3 <- data.frame(
+  dif_boxcox_exacta = diff(gZ_st3),
+  aprox_diferencial = diff(Serie_3$y) / sqrt(head(Serie_3$y, -1)),
+  cambio_millones   = diff(Serie_3$y)
+)
+summary(cmp_dif3)
+```
+
+La serie transformada $g(Z_t) = 2(\sqrt{Z_t} - 1)$ expresa la facturación mensual de telemedicina en raíces cuadradas de millones de pesos corrientes, logrando estabilizar la amplitud de las oscilaciones a lo largo de toda la tendencia creciente. Su primera diferencia, $\nabla g(Z_t)$, representa el cambio mensual en dicha escala y aproxima muy de cerca al cambio mensual en millones de pesos ponderado inversamente por la raíz cuadrada del nivel previo ($\frac{\nabla Z_t}{\sqrt{Z_{t-1}}}$), con una media de $0.2977$ frente a $0.3067$ en la aproximación diferencial. 
+
+## orden de integracion
+
+### a
+
+```{r}
+niveles_st3 <- list(
+  "g(Z_t)"    = gZ_st3,
+  "∇ g(Z_t)"  = diferenciar(gZ_st3, 1),
+  "∇² g(Z_t)" = diferenciar(gZ_st3, 2)
+)
+
+tabla_var_st3 <- data.frame(
+  serie    = names(niveles_st3),
+  n        = unname(sapply(niveles_st3, length)),
+  varianza = unname(sapply(niveles_st3, var)),
+  r1       = unname(sapply(niveles_st3, function(v)
+               stats::acf(v, lag.max = 1, plot = FALSE)$acf[2]))
+)
+
+kable(tabla_var_st3, digits = 4, booktabs = TRUE,
+      caption = "Varianza y r₁ de g(Z_t) y sus diferencias (Serie 3)") |>
+  kable_styling(latex_options = "hold_position")
+
+op <- par(mfrow = c(1, 3))
+for (nm in names(niveles_st3)) stats::acf(niveles_st3[[nm]], lag.max = 24, main = nm)
+par(op)
+
+```
+
+Tanto la regla de la varianza mínima como la forma de las ACF sugieren aplicar $d = 2$ diferencias, pues la varianza cae de $205.4413$ en $g(Z_t)$ a $0.6909$ en $\nabla g(Z_t)$ y alcanza su mínimo de $0.4132$ en $\nabla^2 g(Z_t)$. Asimismo, la ACF de $g(Z_t)$ muestra un decaimiento muy lento ($r_1 = 0.9836$) propio de una serie no estacionaria y en $\nabla g(Z_t)$ aún persiste una onda lenta ($r_1 = 0.7010$), mientras que en $\nabla^2 g(Z_t)$ las autocorrelaciones caen rápidamente dentro de las bandas de confianza ($r_1 = 0.0405$). Finalmente, diferenciar dos veces no resulta excesivo porque la varianza sigue disminuyendo en lugar de aumentar y el primer rezago $r_1$ se mantiene cercano a cero.
+
+
+### b
+
+```{r}
+# Especificación determinista según el gráfico y la regresión sobre el tiempo
+t_st3 <- seq_along(gZ_st3)
+summary(lm(gZ_st3 ~ t_st3))$coefficients
+
+# Número máximo de rezagos (regla de Schwert: floor(12 * (134/100)^(1/4)) = 12)
+pmax_st3 <- floor(12 * (length(gZ_st3) / 100)^(1 / 4))
+pmax_st3
+
+# 1. Prueba ADF secuencial sobre g(Z_t)
+df_nivel_st3 <- tabla_df_secuencial(gZ_st3, pmax = pmax_st3, criterio = "AIC")
+df_nivel_st3
+
+# 2. Prueba ADF secuencial sobre la primera diferencia ∇g(Z_t)
+df_dif1_st3 <- tabla_df_secuencial(diferenciar(gZ_st3, 1), pmax = pmax_st3, criterio = "AIC")
+df_dif1_st3
+
+# 3. Prueba ADF secuencial sobre la segunda diferencia ∇²g(Z_t)
+df_dif2_st3 <- tabla_df_secuencial(diferenciar(gZ_st3, 2), pmax = pmax_st3, criterio = "AIC")
+df_dif2_st3
+
+
+```
+
+Se tiene en cuenta las siguientes hipotesis para resolver el este punto:
+
+$H_0: \gamma = 0$ (no es estacionario)  & $H_0: \gamma < 0$ (es estacionario)
+
+Bajo $H_0$ existe raiz unitaria y el estadistico es
+$T= \hat{Y} /  \ ee(\hat{Y})$
+
+
+Se fija un máximo de $p_{\max} = 12$ rezagos mediante la regla de Schwert y se selecciona el rezago óptimo minimizando el criterio. Dado que el gráfico de $g(Z_t)$ y la regresión lineal sobre el tiempo muestran intercepto y tendencia significativos, la estrategia secuencial inicia en la especificación, donde con $p = 3$ rezagos se obtiene $\tau = -3.6208 < -3.45$, se utiliza una significancia de 0.05, rechazando marginalmente la raíz unitaria en nivel alrededor de una tendencia determinista. Al tomar la primera diferencia $\nabla g(Z_t)$ bajo la especificación y $p = 3$ rezagos, se obtiene $\tau = -4.6482 < -2.89$, rechazando contundentemente la raíz unitaria. Por tanto, aunque la varianza mínima sugería $d = 2$ por la persistencia de corto plazo, las pruebas ADF confirman que basta con $d = 1$ diferencia para alcanzar la estacionariedad, sin necesidad de una segunda diferencia ($\tau = -6.6437 < -1.95$ con $p = 5$).
+
+
+### c
+
+```{r}
+# Variables de decisión final 
+d_st3     <- 1         # número de diferencias 
+espec_st3 <- "drift"   # especificación con constante para ∇g(Z_t)
+```
+
+
+Se decide aplicar $d = 1$ diferencia con deriva, ya que la serie presenta oscilaciones largas sin reversión rápida a una recta fija y la prueba ADF confirma la estacionariedad tras diferenciar una vez ($\tau = -4.6482 < -2.89$), evitando la sobrediferenciación de $d = 2$. Si la serie fuese estacionaria alrededor de una recta (tendencia determinista, $d = 0$), dicha recta se eliminaría estimando una regresión lineal por mínimos cuadrados ordinarios y trabajando con sus residuos ($\hat{e}_t = g(Z_t) - \hat{\beta}_0 - \hat{\beta}_1 t$); si en lugar de ello se aplicara una diferencia, se convertiría la pendiente en una constante pero se introduciría una raíz unitaria artificial en el componente de media móvil (sobrediferenciación). Respecto a un choque sobre la facturación, bajo tendencia determinista ($d = 0$) su efecto es transitorio y la serie regresa a su trayectoria lineal, mientras que al diferenciar ($d = 1$, tendencia estocástica) el efecto es permanente y desplaza de forma definitiva el nivel futuro de la serie.
+
+### d
+
+```{r}
+W_dif_st3 <- diferenciar(gZ_st3, d_st3)
+mu_hat3   <- mean(W_dif_st3)
+N_w3      <- length(W_dif_st3)
+L_nw3     <- floor(4 * (N_w3 / 100)^(2 / 9))
+se_nw3    <- se_media_nw(W_dif_st3, L_nw3)
+t_mu3     <- mu_hat3 / se_nw3
+p_mu3     <- 2 * pt(-abs(t_mu3), df = N_w3 - 1)
+
+c(media = mu_hat3, EE_NW = se_nw3, L = L_nw3, t = t_mu3, p_valor = p_mu3)
+
+# Lectura en unidades del problema (para λ = 0.5):
+# Dado que g(Z_t) = 2*(sqrt(Z_t) - 1), mu_hat es el cambio mensual medio en √Millones de COP (escalado por 2)
+# En escala original aproximada, el incremento mensual medio depende del nivel: ΔZ ≈ mu_hat * sqrt(Z)
+mu_hat3
+
+```
+
+Con la prueba $t$ robusta de Newey-West ($L = 4$), la media de $\nabla g(Z_t)$ es $\hat{\mu} = 0.2977$ ($t = 2.4910$, $p = 0.0140 < 0.05$), por lo que se incluye la constante $\theta_0 \neq 0$ (deriva positiva). Esto indica que la facturación crece en promedio $0.2977$ unidades por mes en la escala $g(Z_t) = 2(\sqrt{Z_t}-1)$, equivalente a unos $0.2977\sqrt{Z_{t-1}}$ millones de pesos corrientes mensuales. 
+
+
+## Idetificacion
+
+### a
+
+```{r}
+# W_t: diferencia de g(Z_t), dado que espec_st3 = "drift"
+W_st3 <- if (espec_st3 == "trend") W_recta_st3 else W_dif_st3
+
+# Rezago máximo m = 24 (2s con s = 12 por ser datos mensuales; también N/4 ≈ 33)
+m_st3  <- 24
+id_st3 <- acf_pacf_muestral(W_st3, m = m_st3, titulo = "de W_t (Serie 3)")
+
+# Tabla EACF con el contraste declarado TSA::eacf()
+TSA::eacf(W_st3, ar.max = 5, ma.max = 5)
+
+
+```
+
+Por tratarse de datos mensuales ($s = 12$), se evalúan los correlogramas hasta $m = 2s = 24$ rezagos usando bandas de Bartlett para la ACF y de Quenouille ($\pm 0.170$) para la PACF. La ACF decae gradualmente (sobresaliendo los rezagos $1$ y $2$ sin picos estacionales en $12$ ni $24$) y la PACF se corta abruptamente tras el rezago $2$ ($\hat{\phi}_{11} \approx 0.70$, $\hat{\phi}_{22} \approx -0.24$), patrón característico de un proceso $\text{AR}(2)$. Por su parte, la tabla EACF muestra su vértice superior izquierdo de ceros (o) en $(p = 1, q = 1)$, lo que en conjunto sugiere evaluar los modelos candidatos $\text{ARIMA}(1,1,2)$, $\text{ARIMA}(1,1,1)$ y $\text{ARIMA}(2,1,1)$ con constante sobre $g(Z_t)$
+
+
+### b
+
+Se proponen como modelos candidatos con constante el $\text{ARIMA}(1,1,1)$ (vértice de ceros  en $(1,1)$ de la EACF y decaimiento amortiguado de ACF/PACF), el $\text{ARIMA}(1,1,2)$ (región de ceros de la EACF y decaimiento de la ACF tras los dos primeros rezagos) y el $\text{ARIMA}(2,1,1)$ (segundo vértice en $(2,1)$ de la EACF y los dos rezagos iniciales de la PACF). Se descartan el $\text{ARIMA}(2,1,0)$ por presentar una X en $(2,0)$ de la EACF, el $\text{ARIMA}(0,1,3)$ por ausencia de corte neto en la ACF tras el rezago $3$, órdenes superiores por parsimonia y componentes estacionales al no haber picos significativos en $h = 12, 24$.
+
+## Estimacion t seleccion
+
+### a
+
+```{r}
+# 1. Definir los candidatos para Serie 3
+candidatos_st3 <- list(
+  ARIMA_111 = c(1, 1, 1),
+  ARIMA_112 = c(1, 1, 2),
+  ARIMA_211 = c(2, 1, 1)
+)
+
+# 2. Ajustar cada modelo 
+
+ajustes_st3 <- lapply(candidatos_st3, function(ord) {
+  ajustar_modelo(
+    z         = Serie_3,
+    orden     = ord,
+    lambda    = 0.5,
+    constante = FALSE,
+    tendencia = TRUE,
+    metodo    = "ML"
+  )
+})
+
+# 3. Extraer coeficientes, errores estándar, IC 95% y sigma^2 desde el objeto devuelto
+resultados_6a <- lapply(ajustes_st3, function(aj) {
+  ic <- confint(aj$modelo)
+  tabla <- cbind(
+    aj$coeficientes,
+    LI_95 = ic[, 1],
+    LS_95 = ic[, 2]
+  )
+  list(
+    parametros = round(tabla, 4),
+    sigma2     = round(aj$sigma2, 4)
+  )
+})
+
+resultados_6a
+```
+Los tres modelos candidatos estimados por máxima verosimilitud exacta (`ML`) sobre $g(Z_t) = 2(\sqrt{Z_t} - 1)$ con $d = 1$ (traduciendo los signos de promedio móvil mediante $\theta_j = -\theta_{j,\text{R}}$ y calculando la constante $\theta_0 = \mu(1 - \sum \phi_i)$) son:
+
+* **$\text{ARIMA}(1,1,1)$:** $(1 - 0.4740B)(1 - B)g(Z_t) = 0.1591 + (1 + 0.4602B)a_t$.
+
+Con $\hat{\sigma}^2 = 0.3198$. Los parámetros y sus intervalos al $95\,\%$ son $\hat{\phi}_1 = 0.4740$ ($\text{EE} = 0.1062$; $[0.2658, 0.6822]$), $\hat{\theta}_1 = -0.4602$ ($\text{EE} = 0.1185$; $[-0.6925, -0.2279]$) y $\hat{\mu} = 0.3024$ ($\text{EE} = 0.1349$; $[0.0380, 0.5669]$).
+
+* **$\text{ARIMA}(1,1,2)$:** $(1 - 0.6003B)(1 - B)g(Z_t) = 0.1199 + (1 + 0.3253B - 0.1308B^2)a_t$.
+
+Con $\hat{\sigma}^2 = 0.3180$. Los parámetros y sus intervalos al $95\,\%$ son $\hat{\phi}_1 = 0.6003$ ($\text{EE} = 0.1520$; $[0.3024, 0.8981]$), $\hat{\theta}_1 = -0.3253$ ($\text{EE} = 0.1717$; $[-0.6618, 0.0112]$), $\hat{\theta}_2 = 0.1308$ ($\text{EE} = 0.1441$; $[-0.1517, 0.4133]$) y $\hat{\mu} = 0.2999$ ($\text{EE} = 0.1445$; $[0.0167, 0.5831]$).
+
+* **$\text{ARIMA}(2,1,1)$:** $(1 - 0.2197B - 0.2210B^2)(1 - B)g(Z_t) = 0.1672 + (1 + 0.6953B)a_t$.
+
+Con $\hat{\sigma}^2 = 0.3169$. Los parámetros y sus intervalos al $95\,\%$ son $\hat{\phi}_1 = 0.2197$ ($\text{EE} = 0.2291$; $[-0.2292, 0.6687]$), $\hat{\phi}_2 = 0.2210$ ($\text{EE} = 0.1942$; $[-0.1595, 0.6016]$), $\hat{\theta}_1 = -0.6953$ ($\text{EE} = 0.1952$; $[-1.0778, -0.3127]$) y $\hat{\mu} = 0.2990$ ($\text{EE} = 0.1463$; $[0.0123, 0.5856]$).
+
+
+
+### b
+
+```{r}
+# 1. Ajuste por máxima verosimilitud condicional (CSS) con la misma estructura del informe
+ajuste_css_st3 <- ajustar_modelo(
+  Serie_3,
+  orden     = c(1, 1, 1),
+  lambda    = 0.5,
+  constante = FALSE,
+  tendencia = TRUE,
+  metodo    = "CSS"
+)
+
+modelo_st3 <- ajustes_st3$ARIMA_111
+
+# 2. Tabla comparativa ML vs. CSS y diferencias
+comparacion_st3 <- data.frame(
+  parametro = rownames(modelo_st3$coeficientes),
+  ML        = unname(modelo_st3$coeficientes[, "estimacion"]),
+  CSS       = unname(ajuste_css_st3$coeficientes[rownames(modelo_st3$coeficientes), "estimacion"])
+)
+comparacion_st3$diferencia <- comparacion_st3$ML - comparacion_st3$CSS
+comparacion_st3
+
+# 3. Varianzas, tamaño N y módulos de raíces
+c(
+  sigma2_ML  = modelo_st3$sigma2,
+  sigma2_CSS = ajuste_css_st3$sigma2,
+  N          = length(modelo_st3$residuos),
+  raiz_AR    = abs(1 / modelo_st3$coeficientes["ar1", "estimacion"]),
+  raiz_MA    = abs(1 / modelo_st3$coeficientes["ma1", "estimacion"])
+)
+```
+
+Para el modelo $\text{ARIMA}(1,1,1)$ de la Serie 3 ($N = 134$), las estimaciones por máxima verosimilitud exacta (ML) y condicional (CSS) presentan diferencias mínimas: $\phi_1$ (ar1) pasa de $0.4740$ (ML) a $0.4753$ (CSS) ($\Delta = -0.0013$), $-\theta_1$ (ma1) de $0.4602$ a $0.4640$ ($\Delta = -0.0038$), la deriva ($\mu$) de $0.3024$ a $0.2884$ ($\Delta = 0.0141$) y la varianza residual ($\hat{\sigma}^2$) de $0.3198$ a $0.3219$.
+
+Lectura de la diferencia: La cercanía entre ambos métodos se explica porque, primero, el tamaño muestral ($N = 134$) es suficientemente amplio para diluir el peso de las condiciones iniciales en la verosimilitud[cite: 7]; y segundo, las raíces de los polinomios $\hat{\phi}(B)$ y $\hat{\theta}(B)$ ($|B_{\text{AR}}| = 2.11$ y $|B_{\text{MA}}| = 2.17$) se ubican lejos del círculo unitario ($|B| > 1$), lo que disipa rápidamente el efecto transitorio de los valores iniciales no observados que CSS fija en cero.
+
+### c
+
+```{r}
+candidatos_st3 <- list(
+  ARIMA_111 = c(1, 1, 1),
+  ARIMA_112 = c(1, 1, 2),
+  ARIMA_211 = c(2, 1, 1)
+)
+
+# AIC() y BIC() de R: todos los candidatos con ML exacta, mismo d=1 y misma especificación
+tabla_crit_st3 <- do.call(rbind, lapply(seq_along(ajustes_st3), function(i) {
+  mod <- ajustes_st3[[i]]$modelo
+  data.frame(
+    modelo = paste0("ARIMA(", paste(candidatos_st3[[i]], collapse = ","), ")"),
+    sigma2 = round(ajustes_st3[[i]]$sigma2, 4),
+    logLik = round(as.numeric(logLik(mod)), 4),
+    AIC    = round(AIC(mod), 4),
+    BIC    = round(BIC(mod), 4)
+  )
+}))
+tabla_crit_st3
+
+# Comparación de candidatos de la Serie 3 usando la función criterios()
+tabla_criterios_st3 <- do.call(rbind, lapply(ajustes_st3, criterios))
+tabla_criterios_st3
+```
+Mediante AIC() y BIC() de R estimamos todos los candidatos por máxima verosimilitud exacta, con $d = 1$ y la misma especificación determinista sobre $g(Z_t) = 2(\sqrt{Z_t}-1)$—, se obtuvieron: $\text{ARIMA}(1,1,1)$ ($\text{AIC} = 234.71$, $\text{SBC} = 246.27$), $\text{ARIMA}(1,1,2)$ ($\text{AIC} = 235.98$, $\text{SBC} = 250.43$) y $\text{ARIMA}(2,1,1)$ ($\text{AIC} = 235.54$, $\text{SBC} = 249.99$)[cite: 7]. Ambos criterios coinciden en seleccionar el **$\text{ARIMA}(1,1,1)$** por presentar los valores mínimos, respetar la parsimonia y ser el único modelo con todos sus parámetros significativos al $95\,\%$.
+
+### d
+
+```{r}
+cols_num <- which(sapply(Serie_3, is.numeric))
+y_st3    <- as.numeric(Serie_3[[tail(cols_num, 1)]])
+gZ_st3   <- forecast::BoxCox(y_st3, lambda = 0.5)
+
+# Contraste declarado: se aplica después de la identificación propia
+auto_st3 <- forecast::auto.arima(gZ_st3,
+                                 test = "kpss",          # prueba para decidir d
+                                 ic = "bic",             # mismo criterio que SBC
+                                 seasonal = FALSE,
+                                 stepwise = FALSE,       # búsqueda exhaustiva
+                                 approximation = FALSE)  # ML exacta
+auto_st3
+forecast::arimaorder(auto_st3)
+```
+Como contraste posterior a la identificación propia, se ejecutó forecast::auto.arima() sobre la serie transformada $g(Z_t)$ ($\lambda = 0.5$) con test = "kpss", ic = "bic", seasonal = FALSE, stepwise = FALSE y approximation = FALSE. El algoritmo propone un $\text{ARIMA}(1,1,1)$ sin deriva ($\text{BIC} = 245.81$), coincidiendo exactamente en los órdenes $(p, d, q) = (1, 1, 1)$ con el modelo elegido[cite: 7]. Esto confirma que la prueba KPSS detecta la misma raíz unitaria ($d = 1$) y que la búsqueda exhaustiva por máxima verosimilitud exacta bajo el criterio SBC ratifica la estructura $\text{ARIMA}(1,1,1)$ como óptima, difiriendo únicamente en la exclusión de la deriva por la penalización estricta del BIC[cite: 6, 7].
+
+## Seleccion del modelo
+
+### a
+
+```{r}
+modelo_st3 <- ajustes_st3$ARIMA_111
+
+raices_st3 <- raices_modelo(modelo_st3)        # dibuja las raíces inversas
+raices_st3[c("modulos_ar", "modulos_ma", "estacionario", "invertible")]
+
+# Posibles factores comunes: distancias entre raíces AR y MA
+if (length(raices_st3$raices_ar) > 0 && length(raices_st3$raices_ma) > 0) {
+  round(abs(outer(raices_st3$raices_ar, raices_st3$raices_ma, "-")), 3)
+}
+```
+
+Para el modelo $\text{ARIMA}(1,1,1)$ de esta serie, la raíz de $\hat{\phi}(B)$ es $B_{\text{AR}} = 2.1095$ ($|B_{\text{AR}}| = 2.1095 > 1$) y la de $\hat{\theta}(B)$ es $B_{\text{MA}} = -2.1730$ ($|B_{\text{MA}}| = 2.1730 > 1$). Dado que ambos módulos superan la unidad (raíces inversas dentro del círculo unitario), el proceso diferenciado es estacionario e invertible. Al situarse lejos de $1$ ($|B| > 2.1$) y en semiplanos opuestos (distancia $4.283$), se descarta sobrediferenciación, subdiferenciación y cancelación por factores comunes.
+
+### b
+
+```{r}
+tabla_t_st3 <- tabla_coef(modelo_st3)
+tabla_t_st3$t_valor <- tabla_t_st3$estimacion / tabla_t_st3$error_estandar
+tabla_t_st3$p_valor <- 2 * pnorm(-abs(tabla_t_st3$t_valor))
+tabla_t_st3
+
+# Matriz de correlaciones de los estimadores
+round(cov2cor(modelo_st3$matriz_covarianzas), 3)
+```
+Evaluando los parámetros del modelo $\text{ARIMA}(1,1,1)$ de la Serie 3 bajo $H_0: \beta_i = 0$ vs. $H_1: \beta_i \neq 0$ ($\alpha = 0.05$, $t \sim \mathcal{N}(0,1)$), se obtienen $t_{\phi_1} = 4.4625$ ($p = 8.10 \times 10^{-6}$), $t_{\theta_1} = 3.8827$ ($p = 1.03 \times 10^{-4}$) y $t_{\mu} = 2.2416$ ($p = 0.0250$); al ser $p < 0.05$, se rechaza $H_0$ y todos resultan significativos. Aunque $\hat{\phi}_1$ y $\hat{\theta}_1$ muestran correlación moderada ($r = -0.701$), su alta significancia y la ortogonalidad de la deriva ($r \le 0.008$) descartan redundancia paramétrica.
+
+### c
+
+```{r}
+res_st3 <- modelo_st3$residuos
+
+plot(res_st3, type = "l", main = "Residuos del modelo elegido (Serie 3)",
+     xlab = "t", ylab = "residuo")
+abline(h = 0, lty = 2)
+
+id_res_st3 <- acf_pacf_muestral(res_st3, m = 24, titulo = "de los residuos (Serie 3)")
+
+ljung_st3 <- ljung_box(modelo_st3, rezagos = c(6, 12, 18, 24))
+ljung_st3
+```
+
+Los residuos del modelo $\text{ARIMA}(1,1,1)$ de la Serie 3 oscilan alrededor de cero y sus correlogramas (ACF y PACF) se mantienen dentro de las bandas de confianza, salvo dos picos marginales en los rezagos $6$ y $18$ propios del azar. En la prueba de Ljung--Box ($H_0: \rho_1 = \dots = \rho_m = 0$ vs. $H_1: \text{algún } \rho_k \neq 0$, $\alpha = 0.05$, $Q^* \sim \chi^2_{m-2}$), evaluada en horizontes periódicos $m \in \{6, 12, 18, 24\}$ acordes con $N_{\text{eff}} = 133$ ($m \approx \ln(N_{\text{eff}}) \approx 5$ hasta dos ciclos anuales) y descontando $p + q = 2$ parámetros ($gl = m - 2$), se obtienen $Q^* = 6.21$ ($gl=4, p=0.184$), $7.97$ ($gl=10, p=0.632$), $20.02$ ($gl=16, p=0.219$) y $20.60$ ($gl=22, p=0.546$). Al ser $p > 0.05$ en todos los casos, no se rechaza $H_0$, confirmando que los residuos se comportan como ruido blanco.
+
+### d
+
+```{r}
+
+qqnorm(res_st3, main = "Gráfico Q-Q de los residuos (Serie 3)")
+qqline(res_st3, col = "firebrick")
+
+jb_st3 <- jarque_bera(res_st3)
+jb_st3
+
+# Verificación con tseries (opcional)
+tseries::jarque.bera.test(res_st3)
+```
+
+El gráfico Q--Q evidencia desviaciones en las colas respaldadas por asimetría leve ($S = 0.1980$) y exceso de curtosis ($K = 4.4343 > 3$). En la prueba de Jarque--Bera ($H_0$: normalidad vs. $H_1$: no normalidad, $\alpha = 0.05$, $JB \sim \chi^2_2$), se obtiene $JB = 12.3612$ ($p\text{-valor} = 0.0021 < 0.05$), rechazando $H_0$ por leptocurtosis. Esta no normalidad no afecta la consistencia de los estimadores, los pronósticos puntuales ni la validez asintótica de las pruebas $t$ y Ljung--Box ($N_{\text{eff}} = 133$), pero sí afecta la precisión de los intervalos de predicción gaussianos en las colas.
+
+
+### e
+
+```{r}
+sobre_st3 <- sobreajuste(Serie_3, modelo_st3, lambda = 0.5,
+                         constante = args_elegido$constante,
+                         tendencia = args_elegido$tendencia)
+sobre_st3$parametros_extra
+sobre_st3$criterios
+```
+
+Al sobreajustar el $\text{ARIMA}(1,1,1)$ de la Serie 3 hacia $\text{ARIMA}(2,1,1)$ y $\text{ARIMA}(1,1,2)$ bajo $H_0: \beta_{\text{extra}} = 0$ vs. $H_1: \beta_{\text{extra}} \neq 0$ ($\alpha = 0.05$, $t \sim \mathcal{N}(0,1)$), se obtiene $t_{\phi_2} = 1.47$ ($p = 0.141$) y $t_{\theta_2} = -1.31$ ($p = 0.190$). Como $p > 0.05$, no se rechaza $H_0$: los términos extra no aportan y el modelo base es parsimonioso y óptimo ($\text{AIC} = 234.71$, $\text{AICc} = 235.02$, $\text{BIC} = 246.27$).
+
+### f
+
+```{r}
+# Chequeos de todos los candidatos: Ljung-Box por candidato (Serie 3)
+lapply(ajustes_st3, ljung_box, rezagos = c(6, 12, 18, 24))
+
+# Ver tabla comparativa, significancia y raíces de todos los candidatos
+comparacion_st3
+tabla_t_st3
+raices_st3
+```
+Tras estabilizar la Serie 3 ($\lambda = 0.5$, $d = 1$ con deriva), se identifican y estiman tres candidatos: $\text{ARIMA}(1,1,1)$, $\text{ARIMA}(1,1,2)$ y $\text{ARIMA}(2,1,1)$[cite: 11]. Aunque todos superan el chequeo de ruido blanco en Ljung--Box ($p > 0.12$), $\text{ARIMA}(1,1,2)$ y $\text{ARIMA}(2,1,1)$ fallan en parsimonia por incluir parámetros adicionales no significativos ($p = 0.190$ y $p = 0.141$) y empeorar los criterios de información[cite: 10]. Por ello, se retiene el $\text{ARIMA}(1,1,1)$ con deriva, que cumple estacionariedad ($|z_{\text{AR}}| = 2.11 > 1$), invertibilidad ($|z_{\text{MA}}| = 2.17 > 1$), significancia paramétrica ($p < 0.05$) y ruido blanco.
+
+## Pronosticos
+
+```{r}
+y_st3 <- if (is.ts(Serie_3)) Serie_3 else Serie_3[[ncol(Serie_3)]]
+
+# 2. Ajustar el modelo ARIMA(1,1,1) con deriva y Box-Cox (lambda = 0.5)
+fit_st3 <- forecast::Arima(y_st3, order = c(1, 1, 1),
+                           include.drift = TRUE, lambda = 0.5)
+
+# 3. Pronosticar a h pasos con corrección por sesgo en escala original
+h <- 12  # Ajusta si tu taller pide otro horizonte
+pron_st3 <- forecast::forecast(fit_st3, h = h, biasadj = TRUE)
+print(pron_st3)
+
+# 4. Graficar
+plot(pron_st3,
+     main = "Pronósticos ARIMA(1,1,1) con deriva — Serie 3",
+     xlab = "Tiempo",
+     ylab = "Serie 3 (escala original)",
+     col = "black",
+     fcol = "firebrick",
+     lwd = 1.5)
+grid()
+```
+
+Para los próximos seis meses ($t = 135$ a $t = 140$, en millones de pesos), el modelo $\text{ARIMA}(1,1,1)$ con deriva proyecta una facturación mensual creciente de $861.27$, $870.31$, $879.63$, $889.13$, $898.73$ y $908.42$ millones (IC 95% pasando de $[828.61,\; 894.41]$ a $[725.60,\; 1106.01]$), acumulando $5\,307.49$ millones en el semestre[cite: 11]. Dado el costo asimétrico de subestimar la demanda (remisiones rurales a urgencias a $310\,000$ frente a horas médicas ociosas) y las colas pesadas ($K = 4.43$), se recomienda presupuestar sobre el límite superior al $80\%$ ($\$882.84$ a $1\,034.46$ millones/mes) para asegurar la cobertura.

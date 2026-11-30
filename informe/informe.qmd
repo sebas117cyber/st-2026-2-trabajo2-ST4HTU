@@ -996,7 +996,7 @@ par(op)
 
 ```
 
-una diferencia basta dado que  $var(\nabla^2) > var(\nabla)$
+una diferencia basta dado que  $var(\nabla^2) > var(\nabla)$.
 
 
 <!-- la regla de varianza mínima indica el d donde la varianza deja de caer. Un r₁ cercano a −0.5 en ∇²g indica sobrediferenciación. Un r₁ de ∇g cercano a 1 y una ACF que decae lentamente indican que la diferencia es necesaria -->

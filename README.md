@@ -107,7 +107,7 @@ gamma)) <- funciones que requieren utilizar la función optimizar
 |:-----------|:-----------|:-----------|:-----------|:-----------|:-----------|
 | Serie 1 | 0.75 | 2 | 0 | ARIMA(2,2,0) | 7.425 |
 | Serie 2 | 0.4 |1| 0.01062893 | ARIMA(1,1,1)  | 0.0156 |
-| Serie 3 | 0.5 | 1 | 0.29772782 | ARIMA(1,1,1)  | 0.3198	 |
+| Serie 3 | 0.5 | 1 | 0.29772782 | ARIMA(1,1,1)  | 0.319	 |
 
 
 ## Declaración de uso de IA

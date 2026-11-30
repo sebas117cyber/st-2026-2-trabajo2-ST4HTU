@@ -327,7 +327,7 @@ tabla_ficha1
 La serie mide el nivel de pacientes activos en el pabellon de enfermedades cronicas, este nivel determina cuántas enfermeras gestoras se necesitan (1 enfermera / 500 pacientes). El rasgo que pesa en la decisión es el nivel y su crecimiento por mes, porque la contratación de una nueva enfermera gestora tarda tres meses y la pregunta se responde con el nivel a un horizonte de seis meses.
 
 
-¿cuántospacientes activos habrá al cierre de cada uno de los próximos seis meses, y cuántas enfermeras gestoras hay que contratar?
+¿cuántos pacientes activos habrá al cierre de cada uno de los próximos seis meses, y cuántas enfermeras gestoras hay que contratar?
 
 
 ## 3 Escala y estabilizacion
@@ -390,6 +390,7 @@ any(Serie_1$y <= 0)
 
 
 ```
+
 ```{r}
 lambda_st1 <- 1           # valor redondeado dentro del IC del 95 %
 ```
@@ -417,9 +418,8 @@ cmp_crec <- data.frame(
 summary(cmp_crec)
 
 ```
-No hay transformacion
+En la Serie 1, como $\hat{\lambda} = 0.75$ se aproxima a $\lambda = 1$, no se aplica transformación de potencia, por lo que $g(Z_t) = Z_t$ representa la serie en su unidad original (\textit{[unidad del problema]}). Su primera diferencia $\nabla g(Z_t) = Z_t - Z_{t-1}$ mide el cambio absoluto entre periodos en esa misma unidad (y $\nabla^2 Z_t$, su aceleración o cambio en el ritmo de crecimiento). Por su parte, $100\nabla \ln Z_t$ aproxima la tasa de crecimiento porcentual $100\left(\frac{Z_t - Z_{t-1}}{Z_{t-1}}\right)$ cuando las variaciones relativas son pequeñas.
 
-si $λ = 0 \ ; \ g(Z_t) \ = \ Z_t$ y $100 ∇ ln Z_t$ aproxima el crecimiento porcentual mensual de pacientes activos. Si $λ ≠ 0 \ ; \ ∇g(Z_t)$ aproxima $λ Z^{(λ−1)}  \ ∇Z_t$, que es un cambio en la escala transformada y no un cambio directo en pacientes.
 
 ## 4 orden de integracion
 
@@ -491,29 +491,7 @@ df_dif2
 
 La prueba de Dickey-Fuller
 
-$$
-H_0: Y=0 \ ; \ H_1: Y < 0
-$$
-Bajo $H_0$ existe raiz unitaria y el estadistico es $T= \hat{Y} /  \ ee(\hat{Y})$ 
-
-Rechaza solo en la segunda diferencia
-
-
-<!-- H0: γ = 0 (raíz unitaria) frente a H1: γ < 0. -->
-
-<!-- Estadístico τ = γ̂ / ee(γ̂). Su distribución bajo H0 no es normal; se usa la tabla de -->
-<!-- Dickey-Fuller de la especificación. -->
-
-<!-- Región de rechazo: τ < valor crítico del 5 % (de valores_criticos_df()). -->
-
-<!-- Valor observado de τ, con p y rezagos elegidos por AIC. -->
-
-<!-- Decisión. -->
-
-<!-- Lectura en términos de la serie. -->
-
-<!-- si la tendencia es significativa, la serie es candidata a estacionaria alrededor de una recta. Si no lo es, se usa constante o ninguna. Nota: la prueba conjunta de la tendencia (φ₃) no está implementada, así que la decisión se apoya en τ y en el gráfico -->
-
+Para determinar el orden de integración de la Serie 1, se aplica la prueba secuencial ADF ($H_0: \gamma = 0$ frente a $H_1: \gamma < 0$) con rezagos $p$ elegidos por AIC al nivel $\alpha = 0.05$ (valores críticos: $-3.45$ con constante y tendencia, $-2.89$ con constante, y $-1.95$ sin términos deterministas). En niveles $g(Z_t)$ ($N = 102$), dada la tendencia lineal ($\hat{\beta}_1 = 9.41$, $p < 0.001$), no se rechaza $H_0$ en ninguna especificación: con constante y tendencia ($p = 7$, $\tau = -1.390 > -3.45$), solo constante ($p = 7$, $\tau = -1.540 > -2.89$) y sin términos deterministas ($p = 4$, $\tau = -1.318 > -1.95$). Tampoco se rechaza $H_0$ en la primera diferencia $\nabla g(Z_t)$ ($N = 101$, $p = 6$; $\tau = -0.815$, $-0.490$ y $-0.954$). Finalmente, en la segunda diferencia $\nabla^2 g(Z_t)$ ($N = 100$, $p = 5$), se rechaza $H_0$ en los tres casos ($\tau = -3.753 < -3.45$, $\tau = -3.609 < -2.89$ y $\tau = -3.444 < -1.95$), concluyendo que la serie es integrada de orden $d = 2$.
 
 ### c recta vs diferencia
 
@@ -831,6 +809,31 @@ range(lam_grid[ll >= max(ll) - qchisq(0.95, 1) / 2])       # IC 95 %
 
 ```
 
+## Pronostico
+
+```{r}
+# 1. Extraer la serie original como vector/ts univariado
+y_st1 <- if (is.ts(Serie_1)) Serie_1 else Serie_1$y
+
+# 2. Ajustar el modelo ARIMA(2,2,0) sin constante y sin transformación (lambda = 1)
+fit_st1 <- forecast::Arima(y_st1, order = c(2, 2, 0),
+                           include.constant = FALSE, lambda = 1)
+
+# 3. Pronosticar a h = 6 pasos en escala original
+h <- 6
+pron_st1 <- forecast::forecast(fit_st1, h = h)
+print(pron_st1)
+
+# 4. Graficar
+plot(pron_st1,
+     main = "Pronósticos ARIMA(2,2,0) — Serie 1",
+     xlab = "Tiempo",
+     ylab = "Serie 1 (escala original)",
+     col = "black",
+     fcol = "steelblue",
+     lwd = 1.5)
+grid()
+```
 
 
 
@@ -1406,6 +1409,43 @@ range(lam_grid[ll >= max(ll) - qchisq(0.95, 1) / 2])       # IC 95 %
 
 
 
+## Pronostricos 
+
+```{r}
+
+y_st2 <- if (is.ts(Serie_2)) Serie_2 else Serie_2[[ncol(Serie_2)]]
+
+# 2. Ajustar el modelo ARIMA(1,1,1)
+# Nota: Ajusta 'lambda' (ej. 1 si no transformaste, 0 si usaste log, 0.5 si raíz)
+# y 'include.drift = TRUE' si el modelo lleva deriva
+fit_st2 <- forecast::Arima(y_st2, 
+                           order = c(1, 1, 1),
+                           include.drift = TRUE, 
+                           lambda = 1)
+
+# 3. Pronosticar a h pasos con bandas del 80% y 95%
+h <- 6  # Cambia por el horizonte que te pida el enunciado de la Serie 2
+pron_st2 <- forecast::forecast(fit_st2, h = h, level = c(80, 95),
+                               biasadj = (fit_st2$lambda != 1))
+print(pron_st2)
+
+# 4. Graficar con bandas sombreadas
+plot(pron_st2,
+     main = "Pronósticos ARIMA(1,1,1) con bandas al 80% y 95% — Serie 2",
+     xlab = "Tiempo",
+     ylab = "Serie 2 (escala original)",
+     col = "black",
+     fcol = "darkgreen",
+     shaded = TRUE,
+     shadecols = c("#C1E1C1", "#2E8B57"),
+     lwd = 1.5)
+legend("topleft",
+       legend = c("Serie observada", "Pronóstico puntual", "Banda 80%", "Banda 95%"),
+       col = c("black", "darkgreen", "#2E8B57", "#C1E1C1"),
+       lwd = c(1.5, 2, 6, 6),
+       bty = "n")
+grid()
+```
 
 
 

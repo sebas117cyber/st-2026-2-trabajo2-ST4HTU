@@ -516,6 +516,7 @@ diff_alt_st1 <- diferenciar(gZ_st1, 1)
 c(sd_recta = sd(resid(lm(gZ_st1 ~ t_st1))), sd_dif = sd(diff_alt_st1))
 
 ```
+En la Serie 1, al no rechazarse la raíz unitaria con tendencia en la prueba ADF, se descarta una tendencia determinista y se confirma una tendencia estocástica que requiere diferenciación ($d = 2$ para estacionariedad; además, los residuos de una recta tienen $\text{DE} = 145.57$ frente a $\text{DE} = 13.02$ al diferenciar). Si la serie hubiese sido estacionaria alrededor de una recta, esta se quitaría mediante los residuos de una regresión lineal sobre el tiempo ($\hat{e}_t = g(Z_t) - \hat{\beta}_0 - \hat{\beta}_1 t$); diferenciarla por error introduciria una raíz unitaria no invertible en el componente $\text{MA}(1)$ ($\theta = 1$), inflando la varianza de los errores. En cuanto a los choques aleatorios $\varepsilon_t$, bajo tendencia determinista su efecto es transitorio y la serie retorna a su recta, mientras que bajo tendencia estocástica (como en la Serie 1) todo choque tiene un efecto permanente sobre su nivel futuro y, al ser $I(2)$, también sobre su pendiente de crecimiento.
 
 <!-- al quitar la recta, un choque tiene efecto transitorio. Al diferenciar una serie que es estacionaria alrededor de la recta, se introduce una raíz unitaria espuria en el MA y el efecto del choque se vuelve permanente. -->
 
@@ -538,7 +539,7 @@ c(media = mu_hat, EE_NW = se_nw, L = L_nw, t = t_mu, p_valor = p_mu)
 100 * mu_hat
 
 ```
-No rechaza, La deriva no entra en el modelo
+Para la Serie 1 ($d = 2$, $\lambda = 1$), al evaluar la media muestral de la serie doblemente diferenciada $\nabla^2 Z_t$ ($\hat{\mu} = -0.3186$) mediante el error estándar robusto de Newey--West con $L = 4$ rezagos ($\text{EE}_{\text{NW}} = 0.3960$), se obtiene un estadístico $t = -0.8045$ con $p\text{-valor} = 0.4228 > 0.05$. Al no rechazarse la hipótesis nula de media cero ($H_0: \mu_w = 0$), se decide omitir la constante ($\theta_0 = 0$) en el modelo $\text{ARIMA}(2,2,0)$. En la unidad original del problema, $\theta_0$ representaría la aceleración media determinista (cambio promedio en la pendiente de crecimiento por periodo); dado que es estadísticamente indistinguible de cero, se concluye que la serie no presenta curvatura o aceleración determinista sostenida.
 
 
 

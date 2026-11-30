@@ -103,16 +103,16 @@ gamma)) <- funciones que requieren utilizar la función optimizar
 ```
 
 ## Resumen de resultados
-| Serie | Transformación elegida | Modelo ganador | Parámetros | RMSE (h=1) | RMSE (H) |
+| Serie | Lambda | N° de diferencias | Constante |Modelo elegido| sigma^2 |
 |:-----------|:-----------|:-----------|:-----------|:-----------|:-----------|
-| Serie 1 | operador de rezago orden 1 | Holt | alpha=0.2, beta=0.05 | 5.134 | 6.751 |
-| Serie 2 | ninguna | Ingenuo | No aplica | 3.344 | 3.724 |
-| Serie 3 | Diferencia estacional | Tendencia con ficticias | No aplica | 11.38 | 10.89 |
+| Serie 1 | 0.75 | 2 | 0 | ARIMA(2,2,0) | 7.425 |
+| Serie 2 | 0.4 |1| 0.01062893 | ARIMA(1,1,1)  | 0.0156 |
+| Serie 3 | 0.5 | 1 | 0.29772782 | ARIMA(1,1,1)  | 0.3198	 |
 
 
 ## Declaración de uso de IA
 
-Se usó un asistente de IA como apoyo:
+Se usó un asistente de IA como apoyo: 
 
 - **Lo que se pidió:**
 Se pidió apoyo en la creación de tablas latex para la renderizacion del qmd, apoyo en la adaptación de código para crear las funciones  `ajustar_hw` y `ajustar_hw_multi`. también se pidió asistencia en código para la organización de resultados de pronósticos.
